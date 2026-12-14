@@ -122,8 +122,16 @@ def _get(url, params):
 
 def _post(url, datos):
     req = urllib.request.Request(url, data=urllib.parse.urlencode(datos).encode(), method="POST")
-    with urllib.request.urlopen(req, timeout=90) as r:
-        return json.loads(r.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        # 14 dic 2026: antes esto solo decía "HTTP Error 400: Bad Request" -- sin el cuerpo de
+        # la respuesta de Meta no había forma de saber el motivo real (imagen no accesible,
+        # rate limit, caption inválido...). El cuerpo de error de Graph API SIEMPRE trae un
+        # mensaje útil en error.message.
+        cuerpo = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {e.code}: {cuerpo[:500]}") from None
 
 
 # --- Publicar -------------------------------------------------------------------------------
