@@ -17,6 +17,7 @@ Diseño (ver RASPI_REBAJASDIARIAS.md):
 """
 
 import atexit
+import collections
 import fcntl
 import io
 import json
@@ -202,6 +203,21 @@ STALE_AFTER_DAYS = 2             # una oferta que lleva sin verse este tiempo se
                                   # bajado a 2 a petición del usuario (sesión 5 ago 2026) — las
                                   # favoritas de alguien no se ven afectadas por esto: siguen vivas
                                   # aparte en watched_prices.json (ver favoritos vigilados más abajo)
+STORE_CATALOG_CAP = 1500         # 14 dic 2026, pedido del usuario: los feeds grandes de
+                                  # outlet/marca (Adidas, Stylevana, Deporte Outlet, Footlocker,
+                                  # Perfumería Comas) devuelven miles de productos con descuento
+                                  # real -- sin tope, offers.json llegó a 27 MB/39.895 ofertas y
+                                  # el fetch() de la web (20s de margen) abortaba en conexiones
+                                  # lentas, dejando el hero en blanco y los filtros de la portada
+                                  # sin pintar. No es una poda por antigüedad como STALE_AFTER_DAYS
+                                  # ni la retirada inmediata de feed de más abajo -- es un tope de
+                                  # tamaño: de cada tienda en CAPPED_STORES solo se publican las
+                                  # STORE_CATALOG_CAP con mayor descuento real; el resto del feed
+                                  # se sigue descargando y evaluando cada ciclo igual, solo no
+                                  # entra en offers.json si no está entre las mejores. Amazon no
+                                  # lleva tope: su volumen ya se mantiene bajo gracias a
+                                  # refresh_amazon_offers() + STALE_AFTER_DAYS.
+CAPPED_STORES = {"adidas", "stylevana", "deporteoutlet", "footlocker", "perfumeriacomas"}
 INTER_SEARCH_DELAY_RANGE = (4, 15)  # pausa entre cada búsqueda individual dentro de una ejecución
                                      # (antes 1.5-3.5s; más larga = menos parece un bot golpeando
                                      # Amazon a ritmo constante)
@@ -2763,6 +2779,21 @@ def main():
         elif fuera:
             log(f"Se omite la retirada inmediata de {len(fuera)} ofertas de feed: dejaría el "
                 f"catálogo por debajo del mínimo.")
+
+    # Tope por tienda (ver STORE_CATALOG_CAP arriba): se aplica aquí, tras la retirada inmediata
+    # de feed y antes de la poda por antigüedad, para que ambas solo tengan que revisar lo que de
+    # verdad se va a publicar.
+    by_store = collections.defaultdict(list)
+    for k, o in merged.items():
+        by_store[o.get("store", "amazon")].append((k, o))
+    for store, items in by_store.items():
+        if store not in CAPPED_STORES or len(items) <= STORE_CATALOG_CAP:
+            continue
+        items.sort(key=lambda kv: kv[1].get("discount_percent", 0), reverse=True)
+        for k, _ in items[STORE_CATALOG_CAP:]:
+            del merged[k]
+        log(f"[{store}] tope de {STORE_CATALOG_CAP}: se retiran {len(items) - STORE_CATALOG_CAP} "
+            f"con menor descuento (quedan las {STORE_CATALOG_CAP} mejores).")
 
     pruned = {k: v for k, v in merged.items() if _is_fresh(v)}
     if len(pruned) >= MIN_TOTAL_OFFERS:
