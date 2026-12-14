@@ -91,6 +91,15 @@ def motivos_del_log():
     """Por qué eligió el bot cada oferta. Sin esto los números no sirven de mucho: saber que
     una publicación tuvo 400 de alcance no dice nada; saber que las que venían de una búsqueda
     de usuarios rinden el doble, sí."""
+    # 14 dic 2026: antes se apuntaba la oferta como "publicada" en cuanto se generaba su
+    # imagen -- ANTES de intentar publicarla de verdad. Con ~2/3 de los intentos fallando esa
+    # semana (ver informe semanal de redes), eso llenaba este log de ofertas que nunca
+    # llegaron a Instagram, y es la razón real de que el informe llevara semanas sin poder
+    # cuadrar el número de "motivos" con el de publicaciones reales del día. Ahora se espera a
+    # ver "publicado: {...}" (éxito, con el id real de Meta) o "ERROR publicando" (se descarta
+    # la entrada entera) antes de dar la oferta por buena. El id real permite además cruzar
+    # cada motivo con sus métricas de verdad (antes solo había fecha+ASIN, que no coincide con
+    # nada de lo que devuelve la Graph API).
     motivos = []
     try:
         lineas = LOG_BOT.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -109,8 +118,15 @@ def motivos_del_log():
         m = re.search(r"imagen: ig/(\d{4}-\d{2}-\d{2})-([A-Z0-9]+)\.jpg", ln)
         if m and actual:
             actual.update({"fecha": m.group(1), "asin": m.group(2)})
-            motivos.append(actual)
-            actual = None
+            continue
+        if actual and "fecha" in actual:
+            m = re.search(r"publicado: \{'id': '(\d+)'\}", ln)
+            if m:
+                actual["post_id"] = m.group(1)
+                motivos.append(actual)
+                actual = None
+            elif "ERROR publicando" in ln:
+                actual = None  # el intento falló de verdad: no cuenta como publicado
     return motivos[-CUANTAS:]
 
 
