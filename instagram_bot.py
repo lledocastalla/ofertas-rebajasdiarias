@@ -51,6 +51,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 from datetime import date, datetime
@@ -120,18 +121,27 @@ def _get(url, params):
         return json.loads(r.read().decode("utf-8"))
 
 
-def _post(url, datos):
+def _post(url, datos, intentos=3):
+    """14 dic 2026: reintenta con pausa creciente solo los 5xx (fallo del lado de Meta, tipo
+    "OAuthException ... An unknown error has occurred" -- medido en vivo, pasajero: confirmado
+    con el token y la cuenta en buen estado) -- mismo patrón que ya usa amazon_paapi/
+    price_watch.py para el mismo tipo de fallo. Los 4xx NO se reintentan: son un error real
+    (imagen no accesible, caption inválido...) que repetir no arregla."""
     req = urllib.request.Request(url, data=urllib.parse.urlencode(datos).encode(), method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=90) as r:
-            return json.loads(r.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        # 14 dic 2026: antes esto solo decía "HTTP Error 400: Bad Request" -- sin el cuerpo de
-        # la respuesta de Meta no había forma de saber el motivo real (imagen no accesible,
-        # rate limit, caption inválido...). El cuerpo de error de Graph API SIEMPRE trae un
-        # mensaje útil en error.message.
-        cuerpo = e.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {e.code}: {cuerpo[:500]}") from None
+    for intento in range(1, intentos + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=90) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            # Antes esto solo decía "HTTP Error 400: Bad Request" -- sin el cuerpo de la
+            # respuesta de Meta no había forma de saber el motivo real desde el log.
+            cuerpo = e.read().decode("utf-8", errors="replace")
+            if e.code < 500 or intento == intentos:
+                raise RuntimeError(f"HTTP {e.code}: {cuerpo[:500]}") from None
+            espera = 5 * intento
+            log(f"[reintento {intento}/{intentos}] Meta devolvió {e.code} ({cuerpo[:200]}); "
+                f"reintento en {espera}s")
+            time.sleep(espera)
 
 
 # --- Publicar -------------------------------------------------------------------------------
